@@ -3622,7 +3622,6 @@ def _build_warehouse_balance_where(request_args):
         ("WBA.ORGANIZATION_ID", "org_ids"),
         ("WBA.WAREHOUSE_ID",    "wh_ids"),
         ("WBA.ITEM_ID",         "item_ids"),
-        ("WBA.ACCOUNT_ID",      "acc_ids"),
     ]:
         raw = request_args.get(arg, "")
         vals = [v for v in raw.split(",") if v]
@@ -3631,6 +3630,12 @@ def _build_warehouse_balance_where(request_args):
         if vals:
             clauses.append(f"{field} IN ({','.join(['?']*len(vals))})")
             params.extend(vals)
+
+    # Lọc tài khoản theo tiền tố (chọn TK mẹ ra cả TK con)
+    acc_clause, acc_params = _acc_like_sql(request_args.get("acc_ids", ""), "WBA.ACCOUNT_ID")
+    if acc_clause:
+        clauses.append(acc_clause)
+        params.extend(acc_params)
 
     for field, arg in [
         ("WBA.ORGANIZATION_ID", "s_org_id"),
@@ -4846,7 +4851,6 @@ def _build_income_alloc_where(args):
         ("A.ITEM_ID",         "item_ids"),
         ("A.EXPENSE_ID",      "expense_ids"),
         ("A.PR_DETAIL_ID",    "pr_detail_ids"),
-        ("A.ACCOUNT_ID_DES",  "acc_des_ids"),
     ]:
         raw = args.get(arg, "")
         vals = [v for v in raw.split(",") if v]
@@ -4855,6 +4859,12 @@ def _build_income_alloc_where(args):
         if vals:
             clauses.append(f"{field} IN ({','.join(['?']*len(vals))})")
             params.extend(vals)
+
+    # Lọc tài khoản theo tiền tố (chọn TK mẹ ra cả TK con)
+    acc_clause, acc_params = _acc_like_sql(args.get("acc_des_ids", ""), "A.ACCOUNT_ID_DES")
+    if acc_clause:
+        clauses.append(acc_clause)
+        params.extend(acc_params)
 
     # ID prefix LIKE (SARGable)
     for field, arg in [
