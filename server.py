@@ -2183,7 +2183,7 @@ def _export_dir():
 # Khoá màn hình = khoá kind của App (/api/<kind>/stream_csv) + mã báo cáo — thêm tab/báo cáo thì thêm vào đây + EXPORT_SCREENS (index.html).
 _EXPORT_SCREENS = ('ledger', 'sale', 'voucher', 'purchase', 'warehouse', 'income_alloc', 'income_alloc_month',
                    'warehouse_balance', 'pr_detail',
-                   'BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015')
+                   'BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016')
 # Excel không mở được file có đường dẫn đầy đủ > 218 ký tự; tên file xuất thường ~40 ký tự → chặn thư mục quá sâu ngay lúc khai.
 _EXPORT_DIR_MAX = 170
 _EXPORT_DIR_WAIT = 6          # giây chờ tối đa khi kiểm 1 thư mục (ổ mạng mất kết nối có thể treo vài chục giây)
@@ -6931,6 +6931,262 @@ def get_inventory_summary():
         return jsonify({"status": "error", "message": msg}), 401 if "đăng nhập" in msg else 500
 
 
+@app.route("/api/borrow_report")
+@with_db_lock
+def get_borrow_report():
+    """BC016 — Tình hình cho mượn - thu hồi thiết bị (XCM / NCM)."""
+    def _parse_dt(k):
+        s = request.args.get(k, "").strip()
+        return datetime.strptime(s, "%d/%m/%Y").date() if s else None
+
+    def _norm_key(v):
+        if v is None:
+            return ""
+        if isinstance(v, (int, Decimal)) and not isinstance(v, bool) and v == int(v):
+            return str(int(v))
+        return str(v).strip()
+
+    def _ymd_to_dmy(s):
+        s = (s or "").strip()
+        return f"{s[6:8]}/{s[4:6]}/{s[:4]}" if len(s) == 8 else ""
+
+    try:
+        due_from, due_to = _parse_dt("due_from"), _parse_dt("due_to")
+        loan_from, loan_to = _parse_dt("loan_from"), _parse_dt("loan_to")
+    except ValueError:
+        return jsonify({"status": "error", "message": "Ngày lọc không đúng định dạng dd/mm/yyyy."}), 400
+
+    try:
+        from datetime import timedelta
+        lst = lambda k: [v.strip() for v in request.args.get(k, "").split(",") if v.strip()]
+        org_ids, emp_ids = lst("org_ids"), lst("emp_ids")
+        pr_detail_ids, item_ids, cls_ids = lst("pr_detail_ids"), lst("item_ids"), lst("cls_ids")
+
+        cur = get_connection().cursor()
+        for tbl, col in (("SALE", "PAYMENT_DATE"), ("PURCHASE", "SALE_PR_KEY"), ("SALE_DETAIL", "EMPLOYEE_ID")):
+            if not _db_has_col(tbl, col):
+                return jsonify({
+                    "status": "error",
+                    "message": f"Cơ sở dữ liệu này chưa có cột {tbl}.{col} nên chưa lập được báo cáo cho mượn thiết bị.",
+                }), 400
+
+        has_price = _db_has_col("SALE_BASE_PRICE_VIEW", "UNIT_PRICE_ORIG")
+        warning = "" if has_price else "Cơ sở dữ liệu này không có bảng giá bán nên cột Đơn giá và Trị giá để trống."
+        comments_expr = _comments_select("SALE", "A")
+
+        a_clauses, a_params = [], []
+        oc, op = _org_filter_sql(org_ids, "A.ORGANIZATION_ID")
+        if oc:
+            a_clauses.append(oc)
+            a_params += op
+        if pr_detail_ids:
+            a_clauses.append(f"A.PR_DETAIL_ID IN ({','.join(['?'] * len(pr_detail_ids))})")
+            a_params += pr_detail_ids
+        if loan_from:
+            a_clauses.append("A.TRAN_DATE >= ?")
+            a_params.append(loan_from.strftime("%Y%m%d"))
+        if loan_to:
+            a_clauses.append("A.TRAN_DATE < ?")
+            a_params.append((loan_to + timedelta(days=1)).strftime("%Y%m%d"))
+        if due_from:
+            a_clauses.append("A.PAYMENT_DATE >= ?")
+            a_params.append(due_from.strftime("%Y%m%d"))
+        if due_to:
+            a_clauses.append("A.PAYMENT_DATE < ?")
+            a_params.append((due_to + timedelta(days=1)).strftime("%Y%m%d"))
+
+        d_clauses, d_params = [], []
+        if emp_ids:
+            d_clauses.append(f"D.EMPLOYEE_ID IN ({','.join(['?'] * len(emp_ids))})")
+            d_params += emp_ids
+        if item_ids:
+            d_clauses.append(f"D.ITEM_ID IN ({','.join(['?'] * len(item_ids))})")
+            d_params += item_ids
+        if cls_ids:
+            d_clauses.append(
+                f"EXISTS (SELECT 1 FROM dbo.DM_ITEM IC WITH (NOLOCK) WHERE IC.ITEM_ID = D.ITEM_ID "
+                f"AND IC.ITEM_CLASS_ID IN ({','.join(['?'] * len(cls_ids))}))"
+            )
+            d_params += cls_ids
+
+        loan_clauses = a_clauses + d_clauses
+        loan_where = (" AND " + " AND ".join(loan_clauses)) if loan_clauses else ""
+        cur.execute(
+            f"""SELECT A.PR_KEY, A.ORGANIZATION_ID, A.TRAN_NO,
+                       CONVERT(VARCHAR(8), A.TRAN_DATE, 112),
+                       CONVERT(VARCHAR(8), A.PAYMENT_DATE, 112),
+                       A.PR_DETAIL_ID, {comments_expr},
+                       D.EMPLOYEE_ID, D.ITEM_ID, D.DESCRIPTION, D.QUANTITY
+                FROM dbo.SALE A WITH (NOLOCK)
+                JOIN dbo.SALE_DETAIL D WITH (NOLOCK) ON D.FR_KEY = A.PR_KEY
+                WHERE A.TRAN_ID = 'XCM' AND A.STATUS = 'POSTED'{loan_where}
+                ORDER BY A.TRAN_DATE, A.PR_KEY""",
+            a_params + d_params,
+        )
+
+        loans = {}
+        for r in cur.fetchall():
+            pr_key = _norm_key(r[0])
+            item = (r[8] or "").strip()
+            k = (pr_key, item)
+            rec = loans.get(k)
+            if rec is None:
+                rec = loans[k] = {
+                    "org": "", "no": "", "date_ymd": "", "due_ymd": "",
+                    "pr": "", "note": "", "emp": "", "item": item, "desc": "", "qty": 0.0,
+                }
+            for idx, field in ((1, "org"), (2, "no"), (3, "date_ymd"), (4, "due_ymd"),
+                               (5, "pr"), (6, "note"), (7, "emp"), (9, "desc")):
+                if not rec[field]:
+                    val = (r[idx] or "").strip()
+                    if val:
+                        rec[field] = val
+            rec["qty"] += float(r[10] or 0)
+
+        rets = {}
+        if loans:
+            ret_clauses = list(a_clauses)
+            ret_params = list(a_params)
+            if item_ids:
+                ret_clauses.append(f"PD.ITEM_ID IN ({','.join(['?'] * len(item_ids))})")
+                ret_params += item_ids
+            ret_where = (" AND " + " AND ".join(ret_clauses)) if ret_clauses else ""
+            cur.execute(
+                f"""SELECT P.SALE_PR_KEY, PD.ITEM_ID, P.TRAN_NO,
+                           CONVERT(VARCHAR(8), P.TRAN_DATE, 112), PD.QUANTITY
+                    FROM dbo.PURCHASE P WITH (NOLOCK)
+                    JOIN dbo.PURCHASE_DETAIL PD WITH (NOLOCK) ON PD.FR_KEY = P.PR_KEY
+                    JOIN dbo.SALE A WITH (NOLOCK) ON A.PR_KEY = P.SALE_PR_KEY
+                    WHERE P.TRAN_ID = 'NCM' AND A.TRAN_ID = 'XCM' AND A.STATUS = 'POSTED'{ret_where}
+                    ORDER BY P.TRAN_DATE, P.TRAN_NO, P.PR_KEY""",
+                ret_params,
+            )
+            for r in cur.fetchall():
+                k = (_norm_key(r[0]), (r[1] or "").strip())
+                if k not in loans:
+                    continue
+                rt = rets.get(k)
+                if rt is None:
+                    rt = rets[k] = {"qty": 0.0, "nos": [], "nos_seen": set(), "last_ymd": ""}
+                rt["qty"] += float(r[4] or 0)
+                t_no = (r[2] or "").strip()
+                if t_no and t_no not in rt["nos_seen"]:
+                    rt["nos_seen"].add(t_no)
+                    rt["nos"].append(t_no)
+                t_ymd = (r[3] or "").strip()
+                if t_ymd and t_ymd > rt["last_ymd"]:
+                    rt["last_ymd"] = t_ymd
+
+        kept = []
+        need_items = set()
+        need_prs = set()
+        need_desc_items = set()
+        for k, rec in loans.items():
+            rt = rets.get(k)
+            ret_qty = rt["qty"] if rt else 0.0
+            left = rec["qty"] - ret_qty
+            if round(left, 4) == 0:
+                continue
+            kept.append((rec, rt, ret_qty, left))
+            if rec["item"]:
+                need_items.add(rec["item"])
+                if not rec["desc"]:
+                    need_desc_items.add(rec["item"])
+            if rec["emp"]:
+                need_prs.add(rec["emp"])
+            if rec["pr"]:
+                need_prs.add(rec["pr"])
+
+        price_by_org, price_any = {}, {}
+        if has_price and need_items:
+            item_list = sorted(need_items)
+            for i in range(0, len(item_list), 500):
+                chunk = item_list[i:i + 500]
+                cur.execute(
+                    f"SELECT ITEM_ID, ORGANIZATION_ID, UNIT_PRICE_ORIG, CONVERT(VARCHAR(8), DAY_START, 112) "
+                    f"FROM dbo.SALE_BASE_PRICE_VIEW WITH (NOLOCK) WHERE ITEM_ID IN ({','.join(['?'] * len(chunk))})",
+                    chunk,
+                )
+                for r in cur.fetchall():
+                    if r[2] is None:
+                        continue
+                    it = (r[0] or "").strip()
+                    og = (r[1] or "").strip()
+                    cand = ((r[3] or "").strip(), float(r[2]))
+                    if (it, og) not in price_by_org or cand > price_by_org[(it, og)]:
+                        price_by_org[(it, og)] = cand
+                    if it not in price_any or cand > price_any[it]:
+                        price_any[it] = cand
+
+        pr_names = {}
+        if need_prs:
+            pr_list = sorted(need_prs)
+            for i in range(0, len(pr_list), 500):
+                chunk = pr_list[i:i + 500]
+                cur.execute(
+                    f"SELECT PR_DETAIL_ID, PR_DETAIL_NAME FROM dbo.DM_PR_DETAIL WITH (NOLOCK) "
+                    f"WHERE PR_DETAIL_ID IN ({','.join(['?'] * len(chunk))})",
+                    chunk,
+                )
+                for r in cur.fetchall():
+                    pr_names[(r[0] or "").strip()] = (r[1] or "").strip()
+
+        item_names = {}
+        if need_desc_items:
+            desc_list = sorted(need_desc_items)
+            for i in range(0, len(desc_list), 500):
+                chunk = desc_list[i:i + 500]
+                cur.execute(
+                    f"SELECT ITEM_ID, ITEM_NAME FROM dbo.DM_ITEM WITH (NOLOCK) "
+                    f"WHERE ITEM_ID IN ({','.join(['?'] * len(chunk))})",
+                    chunk,
+                )
+                for r in cur.fetchall():
+                    item_names[(r[0] or "").strip()] = (r[1] or "").strip()
+
+        rows = []
+        total = {"qty": 0.0, "ret_qty": 0.0, "left": 0.0, "amount": 0.0}
+        kept.sort(key=lambda x: (x[0]["emp"] == "", x[0]["emp"], x[0]["date_ymd"], x[0]["no"], x[0]["item"]))
+        for rec, rt, ret_qty, left in kept:
+            if has_price:
+                picked = price_by_org.get((rec["item"], rec["org"])) or price_any.get(rec["item"])
+                price = picked[1] if picked else 0.0
+            else:
+                price = 0.0
+            amount = left * price
+            desc = rec["desc"] or item_names.get(rec["item"], "")
+            total["qty"] += rec["qty"]
+            total["ret_qty"] += ret_qty
+            total["left"] += left
+            total["amount"] += amount
+            rows.append({
+                "emp": rec["emp"],
+                "emp_name": pr_names.get(rec["emp"], "") if rec["emp"] else "",
+                "pr": rec["pr"],
+                "pr_name": pr_names.get(rec["pr"], "") if rec["pr"] else "",
+                "item": rec["item"],
+                "desc": desc,
+                "no": rec["no"],
+                "date": _ymd_to_dmy(rec["date_ymd"]),
+                "due": _ymd_to_dmy(rec["due_ymd"]),
+                "qty": rec["qty"],
+                "ret_no": ", ".join(rt["nos"]) if rt else "",
+                "ret_date": _ymd_to_dmy(rt["last_ymd"]) if rt else "",
+                "ret_qty": ret_qty,
+                "left": left,
+                "price": price,
+                "amount": amount,
+                "note": rec["note"],
+            })
+
+        return jsonify({"status": "ok", "data": rows, "total": total, "warning": warning})
+    except Exception as e:
+        msg = str(e)
+        if "đăng nhập" not in msg:
+            invalidate_pool()
+        return jsonify({"status": "error", "message": msg}), 401 if "đăng nhập" in msg else 500
+
+
 # ===== BC007 — SỔ NHẬT KÝ CHUNG =====
 
 # ===== API XUẤT EXCEL CHUYÊN DỤNG (XỬ LÝ DỮ LIỆU LỚN) =====
@@ -8635,7 +8891,7 @@ import re as _re
 from decimal import Decimal
 # (xlsx_report as XR đã import ở đầu file)
 
-_REPORT_EXPORT_CODES = ('BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015')
+_REPORT_EXPORT_CODES = ('BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016')
 # Đường dẫn các job đang ghi (file đích chưa xuất hiện trên đĩa) — để 2 lần bấm liên tiếp không chọn trùng tên
 _export_reserved = set()
 
@@ -8866,6 +9122,9 @@ def _rx_plan(rpt, variant, info, p, payload):
     if rpt == 'BC015':
         n = len(payload.get('rows') or [])
         return dict(layout=XR.layout_bc015(info), total=n, rows=lambda src, ctx: XR.rows_bc015(payload))
+    if rpt == 'BC016':
+        n = len(payload.get('rows') or [])
+        return dict(layout=XR.layout_bc016(info), total=n, rows=lambda src, ctx: XR.rows_bc016(payload))
     if rpt in ('BC009', 'BC010'):
         n = len(payload.get('rows') or [])
         return dict(layout=XR.layout_cash_flow(info, rpt == 'BC009'), total=n,

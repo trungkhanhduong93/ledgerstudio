@@ -1794,3 +1794,12 @@ BIMGROUP 5). Hàng nào cũng có `ITEM_CLASS_ID`. Metadata chưa có danh sách
     - Đóng gói EXE `dist/iPOS_Ledger_Studio.exe` v1.12.7 bằng `build_exe.py` (dung lượng 16.738.709 bytes).
     - Tạo file zip `dist/iPOS_Ledger_Studio.zip` đồng bộ từ file EXE vừa build.
 
+## 48. BC016 Tình hình cho mượn - thu hồi thiết bị *(26–27/12/2026, đã commit, chưa phát hành)*
+
+- Yêu cầu Trum (26/12): đưa báo cáo `RPT_BORROW` của iPOS lên Studio. Chỉ hiện phiếu còn phải thu hồi, mỗi mặt hàng đủ thông tin phiếu, nhóm theo nhân viên kèm tên, có mã và tên khách hàng.
+- Trum chốt: trả dư hiện số âm · hàng chưa có giá vẫn hiện · giá mới nhất của đúng đơn vị · trả nhiều lần gộp 1 dòng · có cả 2 bộ lọc ngày · dòng tổng ở đầu bảng.
+- Cách làm: 2 anti viết song song (server + xlsx, giao diện), không phải trả về sửa. Claude chỉnh bề rộng 16 cột vì ô tổng trị giá và tiêu đề "Số lượng" bị tràn.
+- Kiểm số trên IACC_IPOS2018: 12 ca lọc so với câu SQL viết riêng theo công thức iPOS, 11 ca khớp. Ca "không lọc" ít hơn 1 dòng, do dòng đó thuộc đơn vị ngoài cây 00.
+- Kiểm giao diện (1366×768): nhóm, dòng tổng, 7 ô lọc, nút ×, 0 dòng, xuất Excel, CSV, in PDF. BC015 và BC006 vẫn chạy.
+- Kiểm dữ liệu: không có mã lệch hoa thường, không có hàng trả nằm ngoài phiếu mượn, không có phiếu ghi 2 nhân viên cho cùng mặt hàng.
+- Chưa kiểm: CSDL khách khác, bản EXE. `ui2.py` từng treo rồi "Target crashed" 1 lần sau khi lọc ngày, 2 script đo lại không tái hiện, chưa rõ nguyên nhân.

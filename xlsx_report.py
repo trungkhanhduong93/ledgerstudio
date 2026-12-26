@@ -1062,3 +1062,80 @@ def rows_bc015(payload):
             yield [Span(r.get('label') or '', 3, 'right')] + [r.get(k) or 0 for k in _NXT_KEYS], 'total'
         else:
             yield [r.get('item') or '', r.get('name') or '', r.get('unit') or ''] + [r.get(k) or 0 for k in _NXT_KEYS], 'data'
+
+
+def layout_bc016(info):
+    """BC016 — Tình hình cho mượn - thu hồi thiết bị (16 cột, khổ ngang)."""
+    cols = [
+        Col('Mã NV', 11, 'code', bold=True),
+        Col('Mã KH', 12, 'code'),
+        Col('Tên khách hàng', 26, 'text', wrap=True),
+        Col('Mã hàng', 14, 'code'),
+        Col('Diễn giải', 26, 'text', wrap=True),
+        Col('Cho mượn - Số chứng từ', 14, 'code'),
+        Col('Cho mượn - Ngày cho mượn', 12, 'date'),
+        Col('Cho mượn - Ngày dự kiến trả', 12, 'date'),
+        Col('Cho mượn - Số lượng', 11, 'qty'),
+        Col('Đã trả - Số chứng từ', 16, 'text', wrap=True),
+        Col('Đã trả - Ngày chứng từ', 12, 'date'),
+        Col('Đã trả - Số lượng', 11, 'qty'),
+        Col('Số lượng cần thu hồi', 12, 'qty'),
+        Col('Đơn giá', 14, 'num'),
+        Col('Trị giá cần thu hồi', 16, 'num'),
+        Col('Ghi chú', 24, 'text', wrap=True),
+    ]
+    header = [
+        [('Mã NV', 1, 2), ('Mã KH', 1, 2), ('Tên khách hàng', 1, 2), ('Mã hàng', 1, 2), ('Diễn giải', 1, 2),
+         ('Cho mượn', 4, 1), ('Đã trả', 3, 1),
+         ('Số lượng cần thu hồi', 1, 2), ('Đơn giá', 1, 2), ('Trị giá cần thu hồi', 1, 2), ('Ghi chú', 1, 2)],
+        [('Số chứng từ', 1, 1), ('Ngày cho mượn', 1, 1), ('Ngày dự kiến trả', 1, 1), ('Số lượng', 1, 1),
+         ('Số chứng từ', 1, 1), ('Ngày chứng từ', 1, 1), ('Số lượng', 1, 1)],
+    ]
+    styles = {'group': {'bold': True, 'bg': SLATE_100}, 'total': _TOTAL_B06}
+    return Layout('BC016', 'Cho mượn thu hồi', cols, header, info, styles, landscape=True, row_height=18)
+
+
+def rows_bc016(payload):
+    for r in payload.get('rows') or []:
+        t = r.get('t')
+        if t == 'total':
+            yield [
+                Span(r.get('label') or '', 8, 'right'),
+                r.get('qty') or 0,
+                Span('', 2),
+                r.get('ret_qty') or 0,
+                r.get('left') or 0,
+                None,
+                r.get('amount') or 0,
+                '',
+            ], 'total'
+        elif t == 'grp':
+            yield [
+                Span(r.get('label') or '', 8, 'left', upper=False),
+                r.get('qty') or 0,
+                Span('', 2),
+                r.get('ret_qty') or 0,
+                r.get('left') or 0,
+                None,
+                r.get('amount') or 0,
+                '',
+            ], 'group'
+        else:
+            yield [
+                r.get('emp') or '',
+                r.get('pr') or '',
+                r.get('pr_name') or '',
+                r.get('item') or '',
+                r.get('desc') or '',
+                r.get('no') or '',
+                r.get('date') or '',
+                r.get('due') or '',
+                r.get('qty') or 0,
+                r.get('ret_no') or '',
+                r.get('ret_date') or '',
+                r.get('ret_qty') or 0,
+                r.get('left') or 0,
+                r.get('price'),
+                r.get('amount'),
+                r.get('note') or '',
+            ], 'data'
