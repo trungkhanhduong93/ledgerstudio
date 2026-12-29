@@ -1139,3 +1139,28 @@ def rows_bc016(payload):
                 r.get('amount'),
                 r.get('note') or '',
             ], 'data'
+
+
+def layout_bc017(info):
+    """BC017 — Thẻ kho 1 mã hàng, nhiều kho (11 cột, khổ ngang). Dòng do app dựng sẵn (cardViewRows), nhóm 2 cấp Kho / Ngày."""
+    cols = [Col('Ngày tháng', 12, 'date'), Col('Số chứng từ', 16, 'code'), Col('Diễn giải', 38, 'text', wrap=True),
+            Col('TK đối ứng', 11, 'code'), Col('Đơn giá bình quân', 14, 'qty')]
+    for part in ('Nhập', 'Xuất', 'Tồn'):
+        cols += [Col(f'{part} - Số lượng', 12, 'qty'), Col(f'{part} - Thành tiền', 16, 'num')]
+    header = [[('Ngày tháng', 1, 2), ('Số chứng từ', 1, 2), ('Diễn giải', 1, 2), ('TK đối ứng', 1, 2),
+               ('Đơn giá bình quân', 1, 2), ('Nhập', 2, 1), ('Xuất', 2, 1), ('Tồn', 2, 1)],
+              [('Số lượng', 1, 1), ('Thành tiền', 1, 1)] * 3]
+    styles = {'group': {'bold': True, 'bg': SLATE_200}, 'sub': {'bold': True, 'bg': SLATE_50},
+              'open': {'italic': True}, 'total': _TOTAL_B06}
+    return Layout('BC017', 'Thẻ kho', cols, header, info, styles, landscape=True, row_height=18)
+
+
+def rows_bc017(payload):
+    style = {'g1': 'group', 'g2': 'sub', 'open': 'open', 'total': 'total'}
+    for r in payload.get('rows') or []:
+        t = r.get('t')
+        nums = [r.get('price')] + [r.get(k) or 0 for k in ('iq', 'ia', 'xq', 'xa', 'cq', 'ca')]
+        if t in style:
+            yield [Span(r.get('label') or '', 4, 'right' if t == 'total' else 'left', upper=t == 'total')] + nums, style[t]
+        else:
+            yield [r.get('d') or '', r.get('no') or '', r.get('desc') or '', r.get('acc') or ''] + nums, 'data'

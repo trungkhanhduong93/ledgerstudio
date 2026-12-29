@@ -2746,6 +2746,7 @@ window.showConnectionLost = function() {
             { id: 'BC012', name: 'SỔ TIỀN MẶT VÀ TIỀN NGÂN HÀNG' },
             { id: 'BC015', name: 'BÁO CÁO NHẬP XUẤT TỒN' },
             { id: 'BC016', name: 'TÌNH HÌNH CHO MƯỢN - THU HỒI THIẾT BỊ' },
+            { id: 'BC017', name: 'THẺ KHO' },
         ];
 
         // Mẫu số + tiêu đề — DÙNG CHUNG cho tờ báo cáo trên màn hình và file Excel (trước đây mỗi nơi tự ghi một kiểu:
@@ -2753,13 +2754,13 @@ window.showConnectionLost = function() {
         // Bảng cân đối phát sinh (bảng cân đối tài khoản) theo TT200 là Mẫu F01 - DN; BC011 không có mẫu nhà nước.
         const REPORT_FORM_CODE = {
             BC005: 'Mẫu B01 - DN', BC006: 'Mẫu F01 - DN', BC007: 'Mẫu S03a - DN', BC008: 'Mẫu S38 - DN',
-            BC009: 'Mẫu B03 - DN', BC010: 'Mẫu B03 - DN', BC011: '', BC012: 'Mẫu S07 - DN', BC014: 'Mẫu S38 - DN', BC015: '', BC016: '',   // BC013: theo loại — VAT_KINDS
+            BC009: 'Mẫu B03 - DN', BC010: 'Mẫu B03 - DN', BC011: '', BC012: 'Mẫu S07 - DN', BC014: 'Mẫu S38 - DN', BC015: '', BC016: '', BC017: '',   // BC013: theo loại — VAT_KINDS
         };
         const REPORT_TITLE = {
             BC005: 'BẢNG CÂN ĐỐI KẾ TOÁN', BC006: 'BẢNG CÂN ĐỐI PHÁT SINH', BC007: 'SỔ NHẬT KÝ CHUNG',
             BC008: 'SỔ CHI TIẾT TÀI KHOẢN', BC014: '2.3 - SỔ CHI TIẾT TÀI KHOẢN CÔNG NỢ', BC009: 'BÁO CÁO LƯU CHUYỂN TIỀN TỆ (Trực tiếp)',
             BC010: 'BÁO CÁO LƯU CHUYỂN TIỀN TỆ (Gián tiếp)', BC011: 'BẢNG TỔNG HỢP PHÁT SINH CÔNG NỢ',
-            BC012: 'SỔ TIỀN MẶT VÀ TIỀN NGÂN HÀNG', BC015: 'BÁO CÁO NHẬP XUẤT TỒN', BC016: 'TÌNH HÌNH CHO MƯỢN - THU HỒI THIẾT BỊ',   // BC013: theo loại — VAT_KINDS
+            BC012: 'SỔ TIỀN MẶT VÀ TIỀN NGÂN HÀNG', BC015: 'BÁO CÁO NHẬP XUẤT TỒN', BC016: 'TÌNH HÌNH CHO MƯỢN - THU HỒI THIẾT BỊ', BC017: 'THẺ KHO',   // BC013: theo loại — VAT_KINDS
         };
         // BC015 — Nhập xuất tồn (v1.12.2). /api/inventory_summary trả mỗi (Kho, Hàng) 1 dòng, đã sắp theo kho rồi hàng:
         // oq/oa tồn đầu, iq/ia nhập, xq/xa xuất, cq/ca tồn cuối (q = số lượng theo ĐVT kho, a = tiền), cls/cls_name = nhóm hàng.
@@ -2847,6 +2848,57 @@ window.showConnectionLost = function() {
                 keys.forEach(k => { g.hdr[k] += (Number(r[k]) || 0); });
                 out.push({ t: 'item', ...r });
             });
+            return out;
+        };
+        // BC017 — Thẻ kho 1 mã hàng, nhiều kho (Trum 29/12/2026). /api/stock_card trả tồn đầu từng kho (whs) + từng dòng phiếu (moves, đã sắp
+        // ngày → kho → nhập trước xuất). Tồn lũy kế tính theo TỪNG KHO ở cả 2 kiểu nhóm; dòng Ngày (Ngày → Kho) mang tồn của MỌI kho cuối ngày.
+        // price = tồn tiền ÷ tồn số lượng ngay sau dòng đó, hết tồn thì null. Dòng dùng chung cho tờ báo cáo và file Excel (xlsx_report.rows_bc017).
+        const CARD_KEYS = ['iq', 'ia', 'xq', 'xa', 'cq', 'ca'];
+        const CARD_MODES = [
+            { id: 'wh', label: 'Kho → Ngày', desc: 'Mỗi kho một nhóm, bên trong chia theo ngày', file: 'KhoNgay' },
+            { id: 'day', label: 'Ngày → Kho', desc: 'Mỗi ngày một nhóm, bên trong chia theo kho', file: 'NgayKho' },
+        ];
+        const cardViewRows = (res, mode) => {
+            if (!res || !Array.isArray(res.whs) || res.whs.length === 0) return [];
+            const rq = n => Math.round(n * 1e6) / 1e6 + 0, ra = n => Math.round(n * 1e4) / 1e4 + 0;   // chặn đuôi số lẻ khi cộng dồn
+            const dmy = d => `${d.slice(6)}/${d.slice(4, 6)}/${d.slice(0, 4)}`;
+            const zero = () => ({ iq: 0, ia: 0, xq: 0, xa: 0 });
+            const add = (a, b) => { a.iq = rq(a.iq + b.iq); a.ia = ra(a.ia + b.ia); a.xq = rq(a.xq + b.xq); a.xa = ra(a.xa + b.xa); };
+            const row = (t, s, q, a, more) => ({ t, ...more, price: Math.abs(q) < 0.00005 ? null : a / q, iq: s.iq, ia: s.ia, xq: s.xq, xa: s.xa, cq: q, ca: a });
+            const whs = res.whs.map(w => ({ label: `Kho: ${w.wh || '(trống)'}${w.name ? ' - ' + w.name : ''}`, oq: w.oq, oa: w.oa, q: w.oq, a: w.oa, sum: zero(), cells: [] }));
+            const byWh = new Map(res.whs.map((w, i) => [w.wh, whs[i]]));
+            const all = { q: whs.reduce((s, w) => rq(s + w.q), 0), a: whs.reduce((s, w) => ra(s + w.a), 0), sum: zero() };
+            const open0 = { q: all.q, a: all.a };
+            const days = [];
+            res.moves.forEach(m => {
+                const w = byWh.get(m.wh), s = zero(), sg = m.io === 'N' ? 1 : -1;
+                if (sg > 0) { s.iq = m.q; s.ia = m.a; } else { s.xq = m.q; s.xa = m.a; }
+                let d = days[days.length - 1];
+                if (!d || d.d !== m.d) { d = { d: m.d, sum: zero(), cells: [] }; days.push(d); }
+                let c = d.cells[d.cells.length - 1];
+                if (!c || c.w !== w) { c = { d: m.d, w, sum: zero(), rows: [] }; d.cells.push(c); w.cells.push(c); }
+                w.q = rq(w.q + sg * m.q); w.a = ra(w.a + sg * m.a);
+                all.q = rq(all.q + sg * m.q); all.a = ra(all.a + sg * m.a);
+                [c.sum, d.sum, w.sum, all.sum].forEach(x => add(x, s));
+                c.rows.push(row('item', s, w.q, w.a, { d: dmy(m.d), no: m.no, desc: m.desc, acc: m.acc }));
+                c.q = w.q; c.a = w.a; d.q = all.q; d.a = all.a;
+            });
+            const out = [];
+            if (mode === 'day') {
+                out.push(row('g1', zero(), open0.q, open0.a, { label: 'Tồn đầu kỳ' }));
+                whs.forEach(w => out.push(row('open', zero(), w.oq, w.oa, { label: w.label })));
+                days.forEach(d => {
+                    out.push(row('g1', d.sum, d.q, d.a, { label: `Ngày ${dmy(d.d)}` }));
+                    d.cells.forEach(c => { out.push(row('g2', c.sum, c.q, c.a, { label: c.w.label })); c.rows.forEach(r => out.push(r)); });
+                });
+            } else {
+                whs.forEach(w => {
+                    out.push(row('g1', w.sum, w.q, w.a, { label: w.label }));
+                    out.push(row('open', zero(), w.oq, w.oa, { label: 'Tồn đầu kỳ' }));
+                    w.cells.forEach(c => { out.push(row('g2', c.sum, c.q, c.a, { label: `Ngày ${dmy(c.d)}` })); c.rows.forEach(r => out.push(r)); });
+                });
+            }
+            out.push(row('total', all.sum, all.q, all.a, { label: 'Tổng cộng' }));
             return out;
         };
         const fmtQtyBrw = (n) => {
@@ -3822,10 +3874,10 @@ window.showConnectionLost = function() {
             );
         };
 
-        const ReportTab = ({ filters, setFilters, period, timeMode, setTimeMode, meta, onToggleFilter, activeDropdown, setActiveDropdown, reportData: initialReportData, loadReportData, loading, monthList, monthlyData: initialMonthlyData, jobList, jobData: initialJobData, reportType, setReportType, setPendingReportType, setShowClearModal, trialBalanceData, trialBalanceTotal, cashBookData, vatSalesTotals, vatSalesMode, vatDateBy, vatKind, onVatView, journalViewMode, setJournalViewMode, showNotice, isDirty, nxtMode }) => {
+        const ReportTab = ({ filters, setFilters, period, timeMode, setTimeMode, meta, onToggleFilter, activeDropdown, setActiveDropdown, reportData: initialReportData, loadReportData, loading, monthList, monthlyData: initialMonthlyData, jobList, jobData: initialJobData, reportType, setReportType, setPendingReportType, setShowClearModal, trialBalanceData, trialBalanceTotal, cashBookData, vatSalesTotals, vatSalesMode, vatDateBy, vatKind, onVatView, journalViewMode, setJournalViewMode, showNotice, isDirty, nxtMode, cardMode }) => {
             const paperScrollRef = React.useRef(null);
             const paperRef = React.useRef(null), sizerRef = React.useRef(null);   // ReportBar đặt zoom vào tờ này
-            const isLandscape = ['BC001', 'BC002', 'BC003', 'BC004', 'BC006', 'BC007', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016'].includes(reportType);
+            const isLandscape = ['BC001', 'BC002', 'BC003', 'BC004', 'BC006', 'BC007', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016', 'BC017'].includes(reportType);
             // BC012 — server trả sẵn các dòng hiển thị của TRANG hiện tại (phân trang 10000 dòng/trang, giống Nhật ký chung).
             const cbRows = (cashBookData && cashBookData.rows) || [];
             const cbPag = (cashBookData && cashBookData.pagination) || { total_rows: 0, total_pages: 1, page: 1 };
@@ -4040,7 +4092,7 @@ window.showConnectionLost = function() {
             const REPORT_FILE = {
                 BC005: 'BC005_Bang_Can_Doi_Ke_Toan', BC006: 'BC006_Bang_Can_Doi_Phat_Sinh', BC007: 'BC007_So_Nhat_Ky_Chung',
                 BC008: 'BC008_So_Chi_Tiet_Tai_Khoan', BC014: 'BC014_So_Chi_Tiet_Tai_Khoan_Cong_No', BC009: 'BC009_LCTT_Truc_Tiep', BC010: 'BC010_LCTT_Gian_Tiep',
-                BC011: 'BC011_Tong_Hop_Phat_Sinh_Cong_No', BC012: 'BC012_So_Tien_Mat_Va_Tien_Ngan_Hang', BC015: 'BC015_Nhap_Xuat_Ton', BC016: 'BC016_Tinh_Hinh_Cho_Muon_Thu_Hoi',
+                BC011: 'BC011_Tong_Hop_Phat_Sinh_Cong_No', BC012: 'BC012_So_Tien_Mat_Va_Tien_Ngan_Hang', BC015: 'BC015_Nhap_Xuat_Ton', BC016: 'BC016_Tinh_Hinh_Cho_Muon_Thu_Hoi', BC017: 'BC017_The_Kho',
                 // BC013: theo loại bán ra / mua vào — VAT_KINDS[…].file
             };
             const isServerExport = ['BC007', 'BC008', 'BC012', 'BC013', 'BC014'].includes(reportType);
@@ -4068,6 +4120,9 @@ window.showConnectionLost = function() {
             const nxtRows = React.useMemo(() => nxtViewRows(nxtData, nxtMode), [nxtData, nxtMode]);
             const brwData = reportType === 'BC016' && reportData && reportData.rpt === 'BC016' ? reportData : null;
             const brwRows = React.useMemo(() => brwViewRows(brwData), [brwData]);
+            // BC017: cardMode = cấp nhóm nào đứng trước (CARD_MODES) — state ở App như nxtMode, không tải lại
+            const cardData = reportType === 'BC017' && reportData && reportData.rpt === 'BC017' ? reportData : null;
+            const cardRows = React.useMemo(() => cardViewRows(cardData, cardMode), [cardData, cardMode]);
             // Khối tiêu đề tờ báo cáo — DÙNG CHUNG cho màn hình và file xuất để hai bên không bao giờ lệch nhau
             const buildReportHeader = (f, p) => {
                 const orgs = meta.orgs || [];
@@ -4091,6 +4146,11 @@ window.showConnectionLost = function() {
                     if (f.item_ids.length > 0) subLines.push(`Hàng hóa: ${named(f.item_ids, meta.items)}`);
                     if ((f.rpt_cls_ids || []).length > 0) subLines.push(`Nhóm hàng: ${named(f.rpt_cls_ids, meta.item_classes)}`);
                     if (f.acc_ids.length > 0) subLines.push(`Tài khoản: ${accLabel(f.acc_ids)}`);
+                }
+                if (reportType === 'BC017') {
+                    const it = cardData && cardData.item.id === (f.rpt_card_item || [])[0] ? cardData.item : (meta.items || []).find(z => z.id === (f.rpt_card_item || [])[0]);
+                    if (it) subLines.push(`Hàng hóa: ${it.id} - ${it.name}${it.unit ? ` (ĐVT: ${it.unit})` : ''}`);
+                    subLines.push(`Kho: ${(f.rpt_wh_ids || []).length > 0 ? f.rpt_wh_ids.map(id => { const x = (meta.warehouses || []).find(z => z.id === id); return x ? `${id} - ${x.name}` : id; }).join(', ') : 'Tất cả'}`);
                 }
                 if (reportType === 'BC016') {
                     const named = (ids, list) => ids.map(id => { const x = (list || []).find(z => z.id === id); return x ? `${id} - ${x.name}` : id; }).join(', ');
@@ -4132,7 +4192,8 @@ window.showConnectionLost = function() {
                 const hdr = buildReportHeader(f, p);
                 const pickF = (x) => JSON.stringify([reportType === 'BC016' ? '' : x.from_date, reportType === 'BC016' ? '' : x.to_date, x.org_ids, x.acc_ids, x.contra_acc_ids, x.pr_detail_ids, x.tran_no || '',
                     reportType === 'BC015' ? [x.rpt_wh_ids || [], x.item_ids, x.rpt_cls_ids || []] : 0,
-                    reportType === 'BC016' ? [x.rpt_due_from || '', x.rpt_due_to || '', x.rpt_loan_from || '', x.rpt_loan_to || '', x.rpt_emp_ids || [], x.item_ids, x.rpt_cls_ids || []] : 0]);
+                    reportType === 'BC016' ? [x.rpt_due_from || '', x.rpt_due_to || '', x.rpt_loan_from || '', x.rpt_loan_to || '', x.rpt_emp_ids || [], x.item_ids, x.rpt_cls_ids || []] : 0,
+                    reportType === 'BC017' ? [x.rpt_wh_ids || [], x.rpt_card_item || []] : 0]);
                 const stale = pickF(f) !== pickF(filters) || (reportType !== 'BC016' && JSON.stringify(p) !== JSON.stringify(period));
                 const pag = (reportData && reportData.pagination) || {};
                 const cfIndicators = reportType === 'BC009' ? CF_DIRECT_INDICATORS : CF_INDIRECT_INDICATORS;
@@ -4151,8 +4212,9 @@ window.showConnectionLost = function() {
                         { id: 'detail', label: 'Chi tiết', desc: 'Mỗi mặt hàng một dòng' },
                         { id: 'summary', label: 'Tổng hợp', desc: 'Mỗi số hóa đơn một dòng' },
                     ] : reportType === 'BC015' ? NXT_MODES.map(m => ({ id: m.id, label: m.label, desc: m.desc }))
+                    : reportType === 'BC017' ? CARD_MODES.map(m => ({ id: m.id, label: m.label, desc: m.desc }))
                     : null,
-                    defaultVariant: reportType === 'BC007' ? (journalViewMode || 'detail') : reportType === 'BC013' ? (vatSalesMode || 'detail') : reportType === 'BC015' ? nxtMode : '',
+                    defaultVariant: reportType === 'BC007' ? (journalViewMode || 'detail') : reportType === 'BC013' ? (vatSalesMode || 'detail') : reportType === 'BC015' ? nxtMode : reportType === 'BC017' ? cardMode : '',
                     // số dòng dự kiến (dòng dữ liệu + dòng số dư/cộng) — để báo trước số sheet và cảnh báo dữ liệu lớn
                     estimate: (v) => {
                         if (reportType === 'BC005') return CDKT_INDICATORS.length;
@@ -4164,6 +4226,7 @@ window.showConnectionLost = function() {
                         if (reportType === 'BC013') return v === (vatSalesMode || 'detail') ? (pag.total_rows || 0) + 1 : 0;
                         if (reportType === 'BC015') return nxtViewRows(nxtData, v).length;
                         if (reportType === 'BC016') return brwRows.length;
+                        if (reportType === 'BC017') return cardViewRows(cardData, v).length;
                         return 0;
                     },
                     // Tên file: Mã_Tên-báo-cáo[_Mẫu][_TK…][_DV…]_Kỳ — không dấu, không khoảng trắng
@@ -4175,7 +4238,8 @@ window.showConnectionLost = function() {
                             parts.push(vatDateBy === 'inv' ? 'TheoNgayHD' : 'TheoNgayCT');
                         }
                         if (reportType === 'BC015') parts.push((NXT_MODES.find(m => m.id === v) || NXT_MODES[1]).file);
-                        if (reportType === 'BC015' && (f.rpt_wh_ids || []).length > 0)
+                        if (reportType === 'BC017') parts.push(...(f.rpt_card_item || []), (CARD_MODES.find(m => m.id === v) || CARD_MODES[0]).file);
+                        if ((reportType === 'BC015' || reportType === 'BC017') && (f.rpt_wh_ids || []).length > 0)
                             parts.push('Kho' + f.rpt_wh_ids.slice(0, 2).join('-') + (f.rpt_wh_ids.length > 2 ? `+${f.rpt_wh_ids.length - 2}` : ''));
                         if (reportType === 'BC015' && (f.rpt_cls_ids || []).length > 0)
                             parts.push('Nhom' + f.rpt_cls_ids.slice(0, 2).join('-') + (f.rpt_cls_ids.length > 2 ? `+${f.rpt_cls_ids.length - 2}` : ''));
@@ -4219,6 +4283,8 @@ window.showConnectionLost = function() {
                             body.payload = { rows: nxtViewRows(nxtData, v) };
                         } else if (reportType === 'BC016') {
                             body.payload = { rows: brwRows };
+                        } else if (reportType === 'BC017') {
+                            body.payload = { rows: cardViewRows(cardData, v) };
                         } else if (reportType === 'BC009' || reportType === 'BC010') {
                             body.payload = { rows: cfIndicators.map(row => ({ id: row.id, name: row.name, type: row.type,
                                 value: row.id ? Number(reportData[row.id] || 0) : null })) };
@@ -4260,6 +4326,12 @@ window.showConnectionLost = function() {
                                 <div className="ds-slot"><PremiumDropdown label="Khách hàng" items={meta.pr_details} selectedItems={filters.pr_detail_ids} onSelect={id => onToggleFilter('pr_detail_ids', id)} isActive={activeDropdown === 'Khách hàng'} onToggle={setActiveDropdown} /></div>
                                 <div className="ds-slot"><PremiumDropdown label="Hàng hóa" items={meta.items} selectedItems={filters.item_ids} onSelect={id => onToggleFilter('item_ids', id)} isActive={activeDropdown === 'Hàng hóa'} onToggle={setActiveDropdown} /></div>
                                 <div className="ds-slot"><PremiumDropdown label="Nhóm hàng" items={meta.item_classes || []} selectedItems={filters.rpt_cls_ids || []} onSelect={id => onToggleFilter('rpt_cls_ids', id)} isActive={activeDropdown === 'Nhóm hàng'} onToggle={setActiveDropdown} /></div>
+                                </>
+                            )}
+                            {reportType === 'BC017' && (
+                                <>
+                                <div className="ds-slot"><PremiumDropdown label="Hàng hóa" items={meta.items} selectedItems={filters.rpt_card_item || []} onSelect={id => setFilters(p => ({ ...p, rpt_card_item: (p.rpt_card_item || [])[0] === id ? [] : [id] }))} isActive={activeDropdown === 'Hàng hóa'} onToggle={setActiveDropdown} /></div>
+                                <div className="ds-slot"><PremiumDropdown label="Kho" items={meta.warehouses} selectedItems={filters.rpt_wh_ids || []} onSelect={id => onToggleFilter('rpt_wh_ids', id)} isActive={activeDropdown === 'Kho'} onToggle={setActiveDropdown} /></div>
                                 </>
                             )}
                             {reportType === 'BC015' && (
@@ -4306,8 +4378,8 @@ window.showConnectionLost = function() {
                                 </>
                             ) : null}
                             <div className="ml-auto flex items-center gap-2">
-                                <button onClick={() => setShowExport(true)} title="Xuất Excel chuẩn form (.xlsx) hoặc CSV" disabled={reportType === 'BC016' ? brwRows.length === 0 : reportType === 'BC015' ? nxtRows.length === 0 : reportType === 'BC012' ? cbRows.length === 0 : (reportType === 'BC006' || reportType === 'BC011') ? trialBalanceData.length === 0 : Object.keys(reportData).length === 0} className="ds-btn"><Icon name="file-spreadsheet" size={14} stroke={2} className="ds-ic-ok"/> Xuất Excel</button>
-                                <button onClick={exportToPDF} disabled={reportType === 'BC016' ? brwRows.length === 0 : reportType === 'BC015' ? nxtRows.length === 0 : reportType === 'BC012' ? cbRows.length === 0 : (reportType === 'BC006' || reportType === 'BC011') ? trialBalanceData.length === 0 : Object.keys(reportData).length === 0} className="ds-btn"><Icon name="download" size={14} stroke={2}/> PDF</button>
+                                <button onClick={() => setShowExport(true)} title="Xuất Excel chuẩn form (.xlsx) hoặc CSV" disabled={reportType === 'BC017' ? cardRows.length === 0 : reportType === 'BC016' ? brwRows.length === 0 : reportType === 'BC015' ? nxtRows.length === 0 : reportType === 'BC012' ? cbRows.length === 0 : (reportType === 'BC006' || reportType === 'BC011') ? trialBalanceData.length === 0 : Object.keys(reportData).length === 0} className="ds-btn"><Icon name="file-spreadsheet" size={14} stroke={2} className="ds-ic-ok"/> Xuất Excel</button>
+                                <button onClick={exportToPDF} disabled={reportType === 'BC017' ? cardRows.length === 0 : reportType === 'BC016' ? brwRows.length === 0 : reportType === 'BC015' ? nxtRows.length === 0 : reportType === 'BC012' ? cbRows.length === 0 : (reportType === 'BC006' || reportType === 'BC011') ? trialBalanceData.length === 0 : Object.keys(reportData).length === 0} className="ds-btn"><Icon name="download" size={14} stroke={2}/> PDF</button>
                                 <button 
                                     onClick={() => loadReportData(1)} 
                                     disabled={loading} 
@@ -4406,7 +4478,7 @@ window.showConnectionLost = function() {
                                         }
                                     `}</style>
                                 )}
-                                {reportType === 'BC015' && (
+                                {(reportType === 'BC015' || reportType === 'BC017') && (
                                     <style>{`
                                         .bc015-table { width: 100% !important; min-width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; }
                                         .bc015-table th, .bc015-table td { border: 1px solid #000 !important; font-size: 10px !important; padding: 3px 4px !important; line-height: 1.35; box-sizing: border-box; }
@@ -4457,7 +4529,7 @@ window.showConnectionLost = function() {
                                         .kqkd-table { border-left: 1px solid #000 !important; border-top: 1px solid #000 !important; }
                                     `}</style>
                                 )}
-                                <table className={`report-table min-w-full ${(reportType === 'BC006' || reportType === 'BC011') ? 'bc006-table' : ''} ${(reportType === 'BC007' || reportType === 'BC008') ? 'nklist-table' : ''} ${reportType === 'BC012' ? 'cashbook-table' : ''} ${['BC001', 'BC002', 'BC003', 'BC004'].includes(reportType) ? 'kqkd-table' : ''} ${reportType === 'BC013' ? 'bc013-table' : ''} ${reportType === 'BC014' ? 'bc014-table' : ''} ${reportType === 'BC015' ? 'bc015-table' : ''} ${reportType === 'BC016' ? 'bc016-table' : ''}`}>
+                                <table className={`report-table min-w-full ${(reportType === 'BC006' || reportType === 'BC011') ? 'bc006-table' : ''} ${(reportType === 'BC007' || reportType === 'BC008') ? 'nklist-table' : ''} ${reportType === 'BC012' ? 'cashbook-table' : ''} ${['BC001', 'BC002', 'BC003', 'BC004'].includes(reportType) ? 'kqkd-table' : ''} ${reportType === 'BC013' ? 'bc013-table' : ''} ${reportType === 'BC014' ? 'bc014-table' : ''} ${reportType === 'BC015' || reportType === 'BC017' ? 'bc015-table' : ''} ${reportType === 'BC016' ? 'bc016-table' : ''}`}>
                                     {reportType === 'BC016' ? (
                                         <>
                                         <colgroup>
@@ -4536,6 +4608,47 @@ window.showConnectionLost = function() {
                                                     <td className="brw-txt">{r.note}</td>
                                                 </tr>
                                             ))}
+                                        </tbody>
+                                        </>
+                                    ) : reportType === 'BC017' ? (
+                                        <>
+                                        <colgroup>
+                                            <col style={{ width: '7.5%' }} /><col style={{ width: '9.5%' }} /><col style={{ width: '20%' }} /><col style={{ width: '6%' }} /><col style={{ width: '8%' }} />
+                                            {[0, 1, 2].map(i => <React.Fragment key={i}><col style={{ width: '6.5%' }} /><col style={{ width: '9.8%' }} /></React.Fragment>)}
+                                        </colgroup>
+                                        <thead>
+                                            <tr>
+                                                <th rowSpan="2">Ngày tháng</th>
+                                                <th rowSpan="2">Số chứng từ</th>
+                                                <th rowSpan="2">Diễn giải</th>
+                                                <th rowSpan="2">TK đối ứng</th>
+                                                <th rowSpan="2">Đơn giá bình quân</th>
+                                                <th colSpan="2">Nhập</th>
+                                                <th colSpan="2">Xuất</th>
+                                                <th colSpan="2">Tồn</th>
+                                            </tr>
+                                            <tr>
+                                                {[0, 1, 2].map(i => <React.Fragment key={i}><th>Số lượng</th><th>Thành tiền</th></React.Fragment>)}
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {cardData && cardRows.length === 0 && (
+                                                <tr><td colSpan="11" className="text-center italic text-slate-500 py-4">Hàng này không có tồn, không có nhập xuất trong kỳ. Hàng không theo dõi tồn kho cũng không hiện ở đây.</td></tr>
+                                            )}
+                                            {cardRows.map((r, i) => {
+                                                const st = { fontWeight: { g1: 700, g2: 600, total: 800 }[r.t] || 400 };
+                                                return (
+                                                    <tr key={i} className={{ g1: 'bg-slate-200', g2: 'bg-slate-50', total: 'row-group' }[r.t] || ''}>
+                                                        {r.t === 'item' ? (
+                                                            <><td className="text-center">{r.d}</td><td className="nx-code">{r.no}</td><td className="nx-name">{r.desc}</td><td className="text-center nx-code">{r.acc}</td></>
+                                                        ) : (
+                                                            <td colSpan="4" className={r.t === 'total' ? 'text-right uppercase' : r.t === 'open' ? 'italic' : ''} style={st}>{r.label}</td>
+                                                        )}
+                                                        <td className="nx-v" style={st}>{r.price === null ? '' : fmtQtyRpt(r.price)}</td>
+                                                        {CARD_KEYS.map(k => <td key={k} className="nx-v" style={st}>{k.endsWith('q') ? fmtQtyRpt(r[k]) : formatNum(r[k])}</td>)}
+                                                    </tr>
+                                                );
+                                            })}
                                         </tbody>
                                         </>
                                     ) : reportType === 'BC015' ? (
@@ -5245,6 +5358,9 @@ window.showConnectionLost = function() {
                         {nxtData && nxtData.data.length > 0 && (
                             <span className="ds-meta"><b>{nxtRows.filter(r => r.t === 'item').length.toLocaleString('vi-VN')}</b> {nxtMode === 'wh' ? 'dòng hàng' : 'mã hàng'}</span>
                         )}
+                        {cardRows.length > 0 && (
+                            <span className="ds-meta"><b>{cardData.moves.length.toLocaleString('vi-VN')}</b> dòng phiếu · <b>{cardData.whs.length}</b> kho</span>
+                        )}
                         <span className="ds-meta">{isLandscape ? 'A4 ngang' : 'A4 dọc'}</span>
                     </ReportBar>
                     </div>
@@ -5482,6 +5598,7 @@ window.showConnectionLost = function() {
             BC014: ['Sổ chi tiết TK công nợ', 'Sổ chi tiết tài khoản công nợ'],
             BC015: ['Nhập xuất tồn', 'Báo cáo nhập xuất tồn'],
             BC016: ['Cho mượn, thu hồi thiết bị', 'Tình hình cho mượn - thu hồi thiết bị'],
+            BC017: ['Thẻ kho', 'Thẻ kho'],
         };
         const NAV_DOCS = DOC_TABS.map(t => ({ id: t.id, label: (NAV_DOC_META[t.id] || [t.name])[0], icon: (NAV_DOC_META[t.id] || [])[1] || 'table' }));
         const NAV_REPORTS = [...REPORT_TYPES].sort((a, b) => a.id.localeCompare(b.id))
@@ -6004,6 +6121,7 @@ window.showConnectionLost = function() {
         const [vatSalesMode, setVatSalesMode] = useState('detail');
         const [vatDateBy, setVatDateBy] = useState('orig');   // 'orig' ngày chứng từ (mặc định) | 'inv' ngày hóa đơn
         const [nxtMode, setNxtMode] = useState('wh');   // BC015 cách nhóm: none / wh / cls (NXT_MODES) — không tải lại
+        const [cardMode, setCardMode] = useState('wh');   // BC017 cấp nhóm đứng trước: wh / day (CARD_MODES) — không tải lại
         const [vatKind, setVatKind] = useState('BR');   // bảng kê thuế GTGT: 'BR' bán ra | 'MV' mua vào (VAT_KINDS)
         const [vatReloadTick, setVatReloadTick] = useState(0);   // tăng = tải lại bảng kê ở lượt vẽ sau (changeVatView)
         const [journalViewMode, setJournalViewMode] = useState('detail');
@@ -6020,7 +6138,7 @@ window.showConnectionLost = function() {
             const ledgerCountKeyRef = useRef('');   // bộ lọc của lần ĐẾM tổng gần nhất — trùng thì dùng lại tổng
             // rpt_wh_ids = ô Kho của BC015. KHÔNG đặt tên wh_ids: vài tab dữ liệu gửi nguyên mọi khoá của filters lên server, mà
             // /api/purchase, /api/warehouse, /api/sale, /api/warehouse_balance đều đọc wh_ids → chọn kho ở báo cáo sẽ lọc ngầm các tab đó.
-            const [filters, setFilters] = useState({ from_date: '01/01/2026',to_date: '31/01/2026', tran_ids: [], org_ids: [], acc_ids: [], contra_acc_ids: [], job_ids: [], pr_detail_ids: [], item_ids: [], product_ids: [], expense_ids: [], rpt_wh_ids: [], rpt_cls_ids: [], rpt_emp_ids: [], rpt_due_from: '', rpt_due_to: '', rpt_loan_from: '', rpt_loan_to: '', tran_no: '', page: 1, page_size: 10000 });
+            const [filters, setFilters] = useState({ from_date: '01/01/2026',to_date: '31/01/2026', tran_ids: [], org_ids: [], acc_ids: [], contra_acc_ids: [], job_ids: [], pr_detail_ids: [], item_ids: [], product_ids: [], expense_ids: [], rpt_wh_ids: [], rpt_card_item: [], rpt_cls_ids: [], rpt_emp_ids: [], rpt_due_from: '', rpt_due_to: '', rpt_loan_from: '', rpt_loan_to: '', tran_no: '', page: 1, page_size: 10000 });
             // Kỳ báo cáo (tiêu đề "Tháng 8 Năm 2026"…) suy từ khoảng ngày của bộ lọc Thời gian — trước v1.10.7 là state riêng của ô "Kỳ"
             const period = useMemo(() => rangePeriod(filters.from_date, filters.to_date), [filters.from_date, filters.to_date]);
             const [pagination, setPagination] = useState({ total_rows: 0, total_pages: 1, page: 1 });
@@ -7303,6 +7421,7 @@ window.showConnectionLost = function() {
                             reportType === 'BC015' ? (filters.item_ids||[]).slice().sort() : [],
                             reportType === 'BC015' ? (filters.rpt_cls_ids||[]).slice().sort() : [],
                             reportType === 'BC016' ? [filters.rpt_due_from || '', filters.rpt_due_to || '', filters.rpt_loan_from || '', filters.rpt_loan_to || '', (filters.rpt_emp_ids||[]).slice().sort(), (filters.item_ids||[]).slice().sort(), (filters.rpt_cls_ids||[]).slice().sort()] : 0,
+                            reportType === 'BC017' ? [(filters.rpt_wh_ids||[]).slice().sort(), filters.rpt_card_item||[]] : 0,
                             journalViewMode,
                             vatSalesMode,
                             vatKind,
@@ -7805,6 +7924,10 @@ window.showConnectionLost = function() {
                     showNotice('Vui lòng chọn Tài khoản để xem báo cáo tổng hợp công nợ.', 'Chưa chọn tài khoản');
                     return;
                 }
+                if (reportType === 'BC017' && !(filters.rpt_card_item || []).length) {
+                    showNotice('Vui lòng chọn Hàng hóa để xem Thẻ kho.', 'Chưa chọn hàng hóa');
+                    return;
+                }
                 const _ctrl = new AbortController(); abortRef.current = _ctrl;
                 setLoading(true);
                 // BC007/BC008/BC014 render dạng bảng thường (không ảo hoá) → giới hạn 1000 dòng/trang
@@ -7898,6 +8021,18 @@ window.showConnectionLost = function() {
                             markTabApplied('report');
                         } else {
                             alert('Không xem được Tình hình cho mượn - thu hồi thiết bị\n' + (res.message || 'không có dữ liệu'));
+                        }
+                    } else if (reportType === 'BC017') {
+                        const q17 = new URLSearchParams({ from_date: filters.from_date, to_date: filters.to_date, org_ids: filters.org_ids.join(','),
+                            wh_ids: (filters.rpt_wh_ids || []).join(','), item_id: filters.rpt_card_item[0] });
+                        const r = await fetch(`/api/stock_card?${q17.toString()}`, { signal: abortRef.current.signal });
+                        if (r.status === 401) { setIsLoggedIn(false); return; }
+                        const res = await r.json();
+                        if (res.status === 'ok') {
+                            setReportData({ ...res, rpt: 'BC017' });
+                            markTabApplied('report');
+                        } else {
+                            alert('Không xem được Thẻ kho\n' + (res.message || 'không có dữ liệu'));
                         }
                     } else if (reportType === 'BC011') {
                         const q2 = new URLSearchParams({ from_date: filters.from_date, to_date: filters.to_date, org_ids: filters.org_ids.join(','), acc_ids: filters.acc_ids.join(','), pr_detail_ids: filters.pr_detail_ids.join(',') });
@@ -8092,6 +8227,12 @@ window.showConnectionLost = function() {
                         {activeTab === 'report' && reportType === 'BC015' && (
                             <div className="ds-seg" title={NXT_MODES.map(m => `${m.label}: ${m.desc.toLowerCase()}`).join(' · ')}>
                                 {NXT_MODES.map(m => <button key={m.id} onClick={() => setNxtMode(m.id)} className={nxtMode === m.id ? 'is-on' : ''}>{m.label}</button>)}
+                            </div>
+                        )}
+                        {/* BC017 Thẻ kho: chọn cấp nhóm đứng trước. Chỉ đổi cách bày. */}
+                        {activeTab === 'report' && reportType === 'BC017' && (
+                            <div className="ds-seg" title={CARD_MODES.map(m => `${m.label}: ${m.desc.toLowerCase()}`).join(' · ')}>
+                                {CARD_MODES.map(m => <button key={m.id} onClick={() => setCardMode(m.id)} className={cardMode === m.id ? 'is-on' : ''}>{m.label}</button>)}
                             </div>
                         )}
                     </AppPageHeader>
@@ -9184,6 +9325,7 @@ window.showConnectionLost = function() {
                                 vatSalesMode={vatSalesMode}
                                 vatDateBy={vatDateBy}
                                 nxtMode={nxtMode}
+                                cardMode={cardMode}
                                 vatKind={vatKind}
                                 onVatView={changeVatView}
                                 showNotice={showNotice}

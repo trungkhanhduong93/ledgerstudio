@@ -2183,7 +2183,7 @@ def _export_dir():
 # Khoá màn hình = khoá kind của App (/api/<kind>/stream_csv) + mã báo cáo — thêm tab/báo cáo thì thêm vào đây + EXPORT_SCREENS (index.html).
 _EXPORT_SCREENS = ('ledger', 'sale', 'voucher', 'purchase', 'warehouse', 'income_alloc', 'income_alloc_month',
                    'warehouse_balance', 'pr_detail',
-                   'BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016')
+                   'BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016', 'BC017')
 # Excel không mở được file có đường dẫn đầy đủ > 218 ký tự; tên file xuất thường ~40 ký tự → chặn thư mục quá sâu ngay lúc khai.
 _EXPORT_DIR_MAX = 170
 _EXPORT_DIR_WAIT = 6          # giây chờ tối đa khi kiểm 1 thư mục (ổ mạng mất kết nối có thể treo vài chục giây)
@@ -6931,6 +6931,87 @@ def get_inventory_summary():
         return jsonify({"status": "error", "message": msg}), 401 if "đăng nhập" in msg else 500
 
 
+# ===== BC017 — THẺ KHO (Trum 29/12/2026) =====
+# 1 mã hàng, nhiều kho. Tồn đầu cùng mốc + cùng bộ lọc với BC015 (_nxt_where) nên tồn cuối phải khớp BC015.
+# Server trả tồn đầu từng kho + từng dòng phiếu; tồn lũy kế và nhóm Kho / Ngày tính ở trình duyệt (cardViewRows).
+@app.route("/api/stock_card")
+@with_db_lock
+def get_stock_card():
+    try:
+        from_dt = datetime.strptime(request.args.get("from_date", ""), "%d/%m/%Y").date()
+        to_dt = datetime.strptime(request.args.get("to_date", ""), "%d/%m/%Y").date()
+        item_id = request.args.get("item_id", "").strip()
+        if not item_id:
+            return jsonify({"status": "error", "message": "Chưa chọn hàng hóa để xem Thẻ kho."}), 400
+        lst = lambda k: [v.strip() for v in request.args.get(k, "").split(",") if v.strip()]
+        org_ids, wh_ids = lst("org_ids"), lst("wh_ids")
+        from datetime import timedelta
+        d_from, d_end = from_dt.strftime("%Y%m%d"), (to_dt + timedelta(days=1)).strftime("%Y%m%d")
+        cur = get_connection().cursor()
+        anchor_cte = """WITH M AS (SELECT ISNULL(ORGANIZATION_ID,'') AS ORG, MAX(TRAN_DATE) AS D
+                                   FROM dbo.WAREHOUSE_BALANCE WITH (NOLOCK) WHERE TRAN_DATE <= ?
+                                   GROUP BY ISNULL(ORGANIZATION_ID,''))"""
+        opening = {}
+
+        def add_opening():
+            for r in cur.fetchall():
+                o = opening.setdefault((r[0] or '').strip(), [0.0, 0.0])
+                o[0] += float(r[1] or 0)
+                o[1] += float(r[2] or 0)
+
+        # 1) Tồn tại mốc
+        bw, bp = _nxt_where("B", org_ids, wh_ids, [item_id], [])
+        cur.execute(f"""{anchor_cte}
+            SELECT B.WAREHOUSE_ID, SUM(ISNULL(B.QUANTITY,0)), SUM(ISNULL(B.AMOUNT,0))
+            FROM dbo.WAREHOUSE_BALANCE B WITH (NOLOCK)
+            JOIN M ON M.ORG = ISNULL(B.ORGANIZATION_ID,'') AND M.D = B.TRAN_DATE
+            WHERE 1=1 {bw}
+            GROUP BY B.WAREHOUSE_ID""", [d_from] + bp)
+        add_opening()
+
+        # 2) Phát sinh từ mốc (đơn vị chưa có mốc: từ đầu) tới trước kỳ
+        ww, wp = _nxt_where("W", org_ids, wh_ids, [item_id], [])
+        sign = "CASE W.ISSUE_RECEIVE WHEN 'N' THEN 1 WHEN 'X' THEN -1 ELSE 0 END"
+        cur.execute(f"""{anchor_cte}
+            SELECT W.WAREHOUSE_ID, SUM({sign} * ISNULL(W.QUANTITY,0)), SUM({sign} * ISNULL(W.AMOUNT,0))
+            FROM dbo.WAREHOUSE W WITH (NOLOCK)
+            LEFT JOIN M ON M.ORG = ISNULL(W.ORGANIZATION_ID,'')
+            WHERE W.TRAN_DATE < ? AND (M.D IS NULL OR W.TRAN_DATE >= M.D) {ww}
+            GROUP BY W.WAREHOUSE_ID""", [d_from, d_from] + wp)
+        add_opening()
+
+        # 3) Từng dòng phiếu trong kỳ. Cùng ngày: nhập trước xuất ('N' < 'X'). Diễn giải trống → tên loại chứng từ
+        # (WAREHOUSE.DESCRIPTION là tên hàng, không dùng).
+        note = "W.COMMENTS" if _db_has_col("WAREHOUSE", "COMMENTS") else "CAST(NULL AS NVARCHAR(200))"
+        cur.execute(f"""
+            SELECT CONVERT(VARCHAR(8), W.TRAN_DATE, 112), W.WAREHOUSE_ID, W.TRAN_NO, W.TRAN_ID, {note},
+                   W.ACCOUNT_ID_CONTRA, W.ISSUE_RECEIVE, ISNULL(W.QUANTITY,0), ISNULL(W.AMOUNT,0)
+            FROM dbo.WAREHOUSE W WITH (NOLOCK)
+            WHERE W.TRAN_DATE >= ? AND W.TRAN_DATE < ? AND W.ISSUE_RECEIVE IN ('N','X') {ww}
+            ORDER BY CONVERT(VARCHAR(8), W.TRAN_DATE, 112), W.WAREHOUSE_ID, W.ISSUE_RECEIVE, W.TRAN_NO, W.PR_KEY_WAREHOUSE""",
+                    [d_from, d_end] + wp)
+        tran_map = _tran_name_map()
+        s = lambda v: (v or '').strip()
+        moves = [{"d": r[0], "wh": s(r[1]), "no": s(r[2]), "desc": s(r[4]) or tran_map.get(s(r[3]), '') or s(r[3]),
+                  "acc": s(r[5]), "io": s(r[6]), "q": float(r[7]), "a": float(r[8])} for r in cur.fetchall()]
+
+        cur.execute("SELECT WAREHOUSE_ID, WAREHOUSE_NAME FROM dbo.DM_WAREHOUSE WITH (NOLOCK)")
+        names = {s(r[0]): s(r[1]) for r in cur.fetchall()}
+        cur.execute("SELECT ITEM_NAME, UNIT_ID FROM dbo.DM_ITEM WITH (NOLOCK) WHERE ITEM_ID = ?", [item_id])
+        it = cur.fetchone()
+        moved = {m["wh"] for m in moves}
+        whs = [{"wh": w, "name": names.get(w, ''), "oq": opening.get(w, [0.0, 0.0])[0], "oa": opening.get(w, [0.0, 0.0])[1]}
+               for w in sorted(moved | set(opening))]
+        whs = [w for w in whs if w["wh"] in moved or round(w["oq"], 4) or round(w["oa"], 2)]
+        return jsonify({"status": "ok", "item": {"id": item_id, "name": s(it[0]) if it else '', "unit": s(it[1]) if it else ''},
+                        "whs": whs, "moves": moves})
+    except Exception as e:
+        msg = str(e)
+        if "đăng nhập" not in msg:
+            invalidate_pool()
+        return jsonify({"status": "error", "message": msg}), 401 if "đăng nhập" in msg else 500
+
+
 @app.route("/api/borrow_report")
 @with_db_lock
 def get_borrow_report():
@@ -8891,7 +8972,7 @@ import re as _re
 from decimal import Decimal
 # (xlsx_report as XR đã import ở đầu file)
 
-_REPORT_EXPORT_CODES = ('BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016')
+_REPORT_EXPORT_CODES = ('BC005', 'BC006', 'BC007', 'BC008', 'BC009', 'BC010', 'BC011', 'BC012', 'BC013', 'BC014', 'BC015', 'BC016', 'BC017')
 # Đường dẫn các job đang ghi (file đích chưa xuất hiện trên đĩa) — để 2 lần bấm liên tiếp không chọn trùng tên
 _export_reserved = set()
 
@@ -9125,6 +9206,9 @@ def _rx_plan(rpt, variant, info, p, payload):
     if rpt == 'BC016':
         n = len(payload.get('rows') or [])
         return dict(layout=XR.layout_bc016(info), total=n, rows=lambda src, ctx: XR.rows_bc016(payload))
+    if rpt == 'BC017':
+        n = len(payload.get('rows') or [])
+        return dict(layout=XR.layout_bc017(info), total=n, rows=lambda src, ctx: XR.rows_bc017(payload))
     if rpt in ('BC009', 'BC010'):
         n = len(payload.get('rows') or [])
         return dict(layout=XR.layout_cash_flow(info, rpt == 'BC009'), total=n,
