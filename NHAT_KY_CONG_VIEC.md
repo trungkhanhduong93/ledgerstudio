@@ -1818,3 +1818,11 @@ BIMGROUP 5). Hàng nào cũng có `ITEM_CLASS_ID`. Metadata chưa có danh sách
 - Phát hành 29/12, commit `d429aef`. EXE build lần đầu mất ảnh sóc màn đăng nhập do `fs.cpSync` (Bẫy 14), đã sửa trước khi phát hành.
 - Kiểm trên EXE: `/api/version` ra 1.13.6, ảnh sóc trả 200, cập nhật thật từ 1.13.5 mất 8 giây, thư mục còn 1 file.
 - Chưa kiểm: CSDL thật của khách, mã hàng có hàng chục nghìn phiếu trong kỳ.
+
+## 50. v1.13.7 (phát hành 29/12, commit `eb03683`): logo mới, bộ lọc hiện đủ tên *(29/12/2026)*
+- Trum đưa hình logo và báo: "bộ lọc không nhìn được tên hàng và tên kho".
+- Logo: thay `icon.ico` (7 cỡ, 16 tới 256) và `icon.svg`. Vòng giữa của hình gốc trong suốt, đã tô trắng để không bị đen trên nền tối. Logo nhỏ ở màn đăng nhập và thanh bên giữ hình cũ.
+- Bộ lọc: khung danh sách rộng 320 tới 560px theo tên, tên dài hơn thì xuống dòng. Sửa ở `PremiumDropdown` nên áp cho mọi tab và báo cáo.
+- Kiểm: 86 danh sách lọc ở mỗi cỡ màn 1280, 1366, 1920px, không tên nào bị cắt, không khung nào tràn mép. Hồi quy BC017: giao diện 11/11 ca, số liệu 4.446/4.446.
+- Phát hành: EXE chạy thật ra 1.13.7, cập nhật thật từ 1.13.6 mất 6,2 giây, thư mục còn 1 file.
+- Lần hỏi bản mới đầu tiên, khoảng 1 phút sau khi đăng, vẫn trả v1.13.6 vì API GitHub lưu đệm 60 giây. Hỏi lại 3 lần sau đó đều ra v1.13.7 (Bẫy 13).
