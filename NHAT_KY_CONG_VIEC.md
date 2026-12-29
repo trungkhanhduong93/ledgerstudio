@@ -1806,7 +1806,7 @@ BIMGROUP 5). Hàng nào cũng có `ITEM_CLASS_ID`. Metadata chưa có danh sách
 - Cập nhật thật 1.13.4 → 1.13.5 qua GitHub: 5,1 s, thư mục còn 1 file, mã băm khớp.
 - Chưa kiểm: CSDL khách khác. `ui2.py` từng treo rồi "Target crashed" 1 lần sau khi lọc ngày, 2 script đo lại không tái hiện, chưa rõ nguyên nhân.
 
-## 49. Báo cáo BC017 Thẻ kho, chưa phát hành *(29/12/2026)*
+## 49. v1.13.6: báo cáo BC017 Thẻ kho *(29/12/2026)*
 
 - Yêu cầu Trum: thẻ kho cho 1 mã hàng, xem được nhiều kho, đủ ngày, số chứng từ, diễn giải, TK đối ứng, đơn giá bình quân, nhập xuất tồn. Chọn được nhóm Ngày trước hay Kho trước.
 - Claude tự viết cả 3 file (`server.py`, `xlsx_report.py`, `index.html`).
@@ -1815,4 +1815,6 @@ BIMGROUP 5). Hàng nào cũng có `ITEM_CLASS_ID`. Metadata chưa có danh sách
 - Kiểm giao diện trên bản dịch sẵn: chọn mã, đổi nhóm, hộp xuất, PDF, thanh lọc 1 hàng từ 1280 tới 1920px. BC015 vẫn chạy.
 - Bẫy khi viết bộ kiểm: đăng nhập thử qua `/api/login` ghi thẳng vào "Kết nối gần đây" thật của máy (tối đa 5 mục, đẩy mục cũ ra). Script kiểm phải chặn `server._saved_put`.
 - Nút "Cập nhật báo cáo" nhấp nháy nên Playwright chờ mãi không bấm. Bấm bằng `evaluate('b=>b.click()')`.
-- Chưa kiểm: CSDL thật của khách, bản EXE.
+- Phát hành 29/12, commit `d429aef`. EXE build lần đầu mất ảnh sóc màn đăng nhập do `fs.cpSync` (Bẫy 14), đã sửa trước khi phát hành.
+- Kiểm trên EXE: `/api/version` ra 1.13.6, ảnh sóc trả 200, cập nhật thật từ 1.13.5 mất 8 giây, thư mục còn 1 file.
+- Chưa kiểm: CSDL thật của khách, mã hàng có hàng chục nghìn phiếu trong kỳ.
