@@ -319,7 +319,7 @@ window.showConnectionLost = function() {
         .ds-opt { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: 7px; color: var(--ds-ink-2); cursor: pointer; transition: background-color .12s; }
         .ds-opt:hover { background: var(--ds-tint); color: var(--ds-ink); }
         .ds-opt.is-sel { color: var(--ds-ink); }
-        .ds-opt .ds-code { flex: none; min-width: 34px; width: var(--ds-code-w, auto); white-space: nowrap; font-size: 11.5px; color: var(--ds-ink-3); font-variant-numeric: tabular-nums; }
+        .ds-opt .ds-code { flex: none; min-width: 34px; width: var(--ds-code-w, auto); max-width: 220px; overflow-wrap: anywhere; font-size: 11.5px; color: var(--ds-ink-3); font-variant-numeric: tabular-nums; }
         .ds-check { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--ds-line-strong); border-radius: 4px; background: #fff; color: #fff; }
         .ds-opt.is-sel .ds-check { background: var(--ds-brand); border-color: var(--ds-brand); }
         .ds-cell { height: 30px; border-radius: 7px; font-size: 12.5px; color: var(--ds-ink-2); transition: background-color .12s, color .12s; }
@@ -2485,6 +2485,14 @@ window.showConnectionLost = function() {
                 let w = 0;
                 el.querySelectorAll('.ds-code').forEach(s => { w = Math.max(w, s.offsetWidth); });
                 if (w > 0) el.style.setProperty('--ds-code-w', (w + 1) + 'px');
+                // Popup rộng theo tên dài nhất (320–560px), chỉ rộng thêm khi đang gõ tìm; sát mép phải cửa sổ thì lùi sang trái.
+                const pop = el.parentElement;
+                pop.style.minWidth = pop.offsetWidth + 'px';
+                pop.style.marginLeft = '';
+                const over = pop.parentElement.getBoundingClientRect().left + pop.offsetLeft + pop.offsetWidth - (window.innerWidth - 12);
+                if (over > 0) pop.style.marginLeft = -over + 'px';
+                // Không dùng autoFocus: nó cuộn ngang khung cha theo popup đang tràn, đo mép phải bị sai.
+                pop.querySelector('input').focus({ preventScroll: true });
             }, [isActive, search, items]);
             return (
                 <div className="relative" ref={dropdownRef}>
@@ -2494,14 +2502,14 @@ window.showConnectionLost = function() {
                         <Icon name="chevron-down" size={12} stroke={2} className={`transition-transform ${isActive ? 'rotate-180' : ''}`} />
                     </button>
                     {isActive && (
-                        <div className={`ds-pop ds-pop-in absolute top-full mt-1.5 w-80 z-[500] flex flex-col max-h-[400px] ${align === 'right' ? 'right-0' : 'left-0'}`}>
-                            <div className="p-2 border-b border-line-soft"><div className="relative"><Icon name="search" size={14} stroke={2} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-4 pointer-events-none"/><input autoFocus type="text" placeholder={`Tìm ${label.toLowerCase()}...`} value={search} onChange={e => setSearch(e.target.value)} className="ds-input w-full pl-8" /></div></div>
+                        <div className={`ds-pop ds-pop-in absolute top-full mt-1.5 w-max min-w-[320px] max-w-[560px] z-[500] flex flex-col max-h-[400px] ${align === 'right' ? 'right-0' : 'left-0'}`}>
+                            <div className="p-2 border-b border-line-soft"><div className="relative"><Icon name="search" size={14} stroke={2} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-4 pointer-events-none"/><input type="text" placeholder={`Tìm ${label.toLowerCase()}...`} value={search} onChange={e => setSearch(e.target.value)} className="ds-input w-full pl-8" /></div></div>
                             <div ref={listRef} className="flex-1 overflow-auto p-1 custom-scrollbar">
                                 {shown.map(item => (
                                     <div key={item.id} onClick={(e) => { e.stopPropagation(); onSelect(item.id); }} className={`ds-opt ${selectedItems.includes(item.id) ? 'is-sel' : ''}`}>
                                         <span className="ds-check">{selectedItems.includes(item.id) && <Icon name="check" size={10} stroke={3}/>}</span>
                                         <span className="ds-code">{item.id}</span>
-                                        <span className="truncate">{item.name}</span>
+                                        <span className="flex-1 min-w-0 break-words leading-snug">{item.name}</span>
                                     </div>
                                 ))}
                                 {hiddenCount > 0 && (
