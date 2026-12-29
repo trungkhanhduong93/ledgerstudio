@@ -129,7 +129,9 @@ async function main() {
     }
     // Ảnh giao diện (ảnh sóc màn đăng nhập…) — index.html gọi thẳng assets/… nên bản nguồn và bản EXE cùng một đường dẫn
     const ASSETS = path.join(ROOT, 'assets');
-    if (fs.existsSync(ASSETS)) fs.cpSync(ASSETS, path.join(OUT, 'assets'), { recursive: true });
+    // Không dùng fs.cpSync: Node 24 trên Windows chép nhầm sang thư mục khác khi đường dẫn có dấu tiếng Việt, không báo lỗi
+    fs.mkdirSync(path.join(OUT, 'assets'), { recursive: true });
+    for (const f of fs.readdirSync(ASSETS)) fs.copyFileSync(path.join(ASSETS, f), path.join(OUT, 'assets', f));
 
     const kb = (f) => (fs.statSync(path.join(OUT, f)).size / 1024).toFixed(0) + ' KB';
     console.log(`[webbuild] Babel ${VER.babel} (${tBabel} ms) · Tailwind ${VER.tailwind} (${tTw} ms) · React ${VER.react} · xlsx ${VER.xlsx}`);

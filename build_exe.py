@@ -70,8 +70,8 @@ if os.path.exists('manifest.json'):
     ADD_DATA.append('manifest.json;.')
 if os.path.exists('icon.svg'):
     ADD_DATA.append('icon.svg;.')
-if os.path.exists(f'{WEB_DIR}/assets'):
-    ADD_DATA.append(f'{WEB_DIR}/assets;assets')   # ảnh giao diện (sóc màn đăng nhập) — webbuild chép từ assets/
+# Không kiểm tồn tại: thiếu ảnh thì PyInstaller dừng build, thay vì ra EXE mất ảnh mà không báo
+ADD_DATA.append(f'{WEB_DIR}/assets;assets')   # ảnh giao diện (sóc màn đăng nhập) — webbuild chép từ assets/
 
 VERSION_FILE = 'version.txt'
 # version.txt phải nhúng vào EXE: server.py đọc file này rồi tiêm vào APP_VERSION của index.html
